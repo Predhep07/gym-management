@@ -1,0 +1,40 @@
+<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Gym membership</title>
+<script src="https://cdn.tailwindcss.com/3.4.17"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/react/18.3.1/umd/react.production.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/react-dom/18.3.1/umd/react-dom.production.min.js"></script>
+<style>body{background:#070b1a;color:#fff}input,select{background:#0d1430;border:1px solid #334;border-radius:8px;padding:8px;width:100%}button,.btn{background:#6d5dfc;border-radius:8px;padding:8px 14px;display:inline-block}</style>
+<div id="root"></div>
+<script>
+const h=React.createElement,{useState,useEffect}=React;
+async function api(url,body,method){const r=await fetch(url,body?{method:method||'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:{method:method||'GET'});const d=await r.json().catch(()=>({}));if(!r.ok)throw Error(typeof d.detail==='string'?d.detail:'Check the details you entered');return d}
+const box=(title,...c)=>h('section',{className:'bg-[#111a3a] rounded-xl p-5 space-y-3'},h('h2',{className:'text-lg font-semibold'},title),...c);
+function Form({fields,label,onSend}){const [err,setErr]=useState('');return h('form',{className:'grid gap-2 sm:grid-cols-2',onSubmit:async e=>{e.preventDefault();const f=e.target,v=Object.fromEntries(new FormData(f));try{await onSend(v);setErr('');f.reset()}catch(x){setErr(x.message)}}},fields.map(([n,p,t])=>h('input',{key:n,name:n,placeholder:p,'aria-label':p,type:t||'text',required:true,step:'any'})),h('button',null,label),err&&h('p',{role:'alert',className:'text-red-400'},err))}
+function Qr({isAdmin}){const [url,setUrl]=useState('');const load=()=>api('/api/qr').then(d=>setUrl(d.url));useEffect(()=>{load()},[]);
+return box(isAdmin?'Member Registration QR Code':'Register / Renew Membership',h('p',null,'Scan this QR code to register or renew your gym membership.'),
+h('div',{className:'bg-white p-6 rounded-lg max-w-xs mx-auto'},h('img',{src:'/static/register-qr.png',alt:'Registration form QR code',className:'w-full'})),
+h('div',{className:'flex flex-wrap gap-2 justify-center'},h('a',{className:'btn',href:url,target:'_blank',rel:'noopener'},'Open Registration Form'),
+isAdmin&&h('a',{className:'btn',href:'/static/register-qr.png',download:'gym-registration-qr.png'},'Download QR Code'),
+isAdmin&&h('button',{onClick:()=>navigator.clipboard.writeText(url)},'Copy Form Link')),
+isAdmin&&h(Form,{fields:[['url','New link for the button (https://…)','url']],label:'Save link',onSend:async v=>{await api('/api/admin/qr',v,'PUT');load()}}))}
+const plan=[['months','Months: 1, 3, 6 or 12','number'],['start','Start date','date'],['amount','Amount (₹)','number']];
+const nums=v=>({...v,months:+v.months,amount:+v.amount});
+function Admin(){const [list,setList]=useState([]),[q,setQ]=useState('');const load=()=>api('/api/admin/members').then(setList);useEffect(()=>{load()},[]);
+const count=s=>list.filter(m=>m.current?.status===s).length;
+return h(React.Fragment,null,box('Overview',h('p',null,`Members: ${list.length}. Active: ${count('Active')}. Expiring soon: ${count('Expiring Soon')}. Expired: ${count('Expired')}. Revenue: ₹${list.flatMap(m=>m.history).filter(x=>x.txn).reduce((a,x)=>a+x.amount,0)}`)),
+box('Add member',h(Form,{fields:[['name','Name'],['email','Email','email'],['phone','Phone (+91…)'],['password','Temporary password (10+)','password'],...plan],label:'Add member',onSend:async v=>{await api('/api/admin/members',nums(v));load()}})),
+box('Members',h('input',{placeholder:'Search name or phone','aria-label':'Search members',onChange:e=>setQ(e.target.value.toLowerCase())}),
+list.filter(m=>(m.name+m.phone).toLowerCase().includes(q)).map(m=>h('details',{key:m.id,className:'border-t border-slate-700 pt-2'},h('summary',null,`${m.name}, ${m.phone}: ${m.current?.status}`),
+m.history.map(x=>h('div',{key:x.id,className:'py-2'},`${x.months} month(s), ${x.start} to ${x.expiry}, ₹${x.amount}, ${x.status}`,!x.txn&&h(Form,{fields:[['method','Payment method'],['txn','Transaction ID']],label:'Confirm payment',onSend:async v=>{await api(`/api/admin/payments/${x.id}/confirm`,v);load()}}))),
+h(Form,{fields:plan,label:'Renew',onSend:async v=>{await api(`/api/admin/members/${m.id}/renew`,nums(v));load()}})))),h(Qr,{isAdmin:true}))}
+function User({me}){const c=me.current,color={Active:'text-green-400','Expiring Soon':'text-amber-300',Expired:'text-red-400'}[c?.status]||'text-slate-300';
+return h(React.Fragment,null,box('My membership',c?h('div',null,h('p',{className:'text-3xl font-bold '+color},c.status),h('p',null,`${c.months} month plan, ${c.start} to ${c.expiry}. ${c.days} days left.`)):h('p',null,'No membership yet.')),
+h(Qr),box('My profile',h('p',null,`${me.email}, ${me.phone}. WhatsApp reminders: ${me.consent?'consent given':'off'}.`)),
+box('Payment history',me.history.map(x=>h('p',{key:x.id},`${x.start}: ₹${x.amount}, ${x.txn?'Paid ('+x.method+', '+x.txn+')':'Pending'}`))))}
+function App(){const [me,setMe]=useState(undefined);useEffect(()=>{api('/api/me').then(setMe).catch(()=>setMe(null))},[]);
+if(me===undefined)return null;
+const wrap=(...c)=>h('main',{className:'max-w-3xl mx-auto p-4 space-y-4'},...c);
+if(!me)return wrap(box('Sign in',h(Form,{fields:[['login','Email or phone'],['password','Password','password']],label:'Sign in',onSend:async v=>{const r=await api('/api/login',v);location.href=r.role==='admin'?'/admin/dashboard':'/user/dashboard'}})));
+if(location.pathname==='/admin/dashboard'&&me.role!=='admin')return wrap(box('Unauthorized access',h('a',{className:'btn',href:'/user/dashboard'},'Go to my dashboard')));
+return wrap(h('header',{className:'flex justify-between items-center'},h('h1',{className:'text-2xl font-bold'},'Welcome, '+me.name),h('button',{onClick:async()=>{await api('/api/logout',null,'POST');location.href='/'}},'Sign out')),me.role==='admin'?h(Admin):h(User,{me}))}
+ReactDOM.createRoot(document.getElementById('root')).render(h(App));
+</script>
